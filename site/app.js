@@ -34,8 +34,9 @@
     stageClaimed: document.getElementById("stage-claimed"),
     sealedFooter: document.getElementById("sealed-footer"),
     nicknameInput: document.getElementById("nickname-input"),
+    nameHint: document.getElementById("name-hint"),
     btnRandomNick: document.getElementById("btn-random-nick"),
-    btnStarClaim: document.getElementById("btn-star-claim"),
+    btnClaim: document.getElementById("btn-claim"),
     plateMat: document.getElementById("plate-mat"),
     heroPlateImg: document.getElementById("hero-plate-img"),
     certAmount: document.getElementById("cert-amount"),
@@ -56,7 +57,10 @@
     ledgerTbody: document.getElementById("ledger-tbody"),
     ledgerTfoot: document.getElementById("ledger-tfoot"),
     lbMyRank: document.getElementById("lb-my-rank"),
-    lbTbody: document.getElementById("lb-tbody"),
+    lbTotalPeople: document.getElementById("lb-total-people"),
+    lbTotalAmount: document.getElementById("lb-total-amount"),
+    lbMarquee: document.getElementById("lb-marquee"),
+    lbTrack: document.getElementById("lb-track"),
     lbNote: document.getElementById("lb-note"),
     btnReset: document.getElementById("btn-reset"),
     toast: document.getElementById("toast")
@@ -107,8 +111,33 @@
       ...base,
       headers
     });
-    if (!res.ok) throw new Error("http_" + res.status);
-    return res.json();
+    let data = null;
+    try { data = await res.json(); } catch (_) { data = null; }
+    if (!res.ok) {
+      const err = new Error((data && (data.error || data.message)) || ("http_" + res.status));
+      err.status = res.status;
+      err.payload = data;
+      throw err;
+    }
+    return data;
+  }
+
+  function readEnteredName() {
+    const raw = els.nicknameInput ? els.nicknameInput.value : "";
+    if (S && typeof S.sanitizeNickname === "function") return S.sanitizeNickname(raw);
+    return String(raw || "").trim();
+  }
+
+  function syncNameGate() {
+    const name = readEnteredName();
+    const ok = Boolean(name);
+    if (els.btnClaim && !claimRecord) els.btnClaim.disabled = !ok;
+    if (els.nicknameInput) els.nicknameInput.classList.toggle("is-invalid", !ok && Boolean((els.nicknameInput.value || "").length));
+    if (els.nameHint) {
+      els.nameHint.textContent = ok ? "姓名已填写，可以拆封领取" : C.nameRequiredHint;
+      els.nameHint.classList.toggle("is-ok", ok);
+    }
+    return ok;
   }
 
   function getBilibiliStartSec() {
@@ -354,14 +383,24 @@
     }
   }
 
-  function appendLeaderboardRow(rank, nick, serial, amountFen, claimedAt, isMe) {
-    const tr = document.createElement("tr");
-    if (isMe) tr.className = "is-me";
+  function updateCumulativeStats(totalClaims, totalAmountFen) {
+    const people = Math.max(0, Number(totalClaims) || 0);
+    const fen = Math.max(0, Number(totalAmountFen) || 0);
+    if (els.lbTotalPeople) els.lbTotalPeople.textContent = people + " 人";
+    if (els.lbTotalAmount) els.lbTotalAmount.textContent = "−¥" + D.formatRmbFen(fen);
+  }
 
-    const c1 = document.createElement("td");
+  function makeLeaderboardRow(rank, nick, serial, amountFen, isMe) {
+    const row = document.createElement("div");
+    row.className = "lb-row" + (isMe ? " is-me" : "");
+    row.setAttribute("role", "listitem");
+
+    const c1 = document.createElement("span");
+    c1.className = "lb-row-rank";
     c1.textContent = String(rank);
 
-    const c2 = document.createElement("td");
+    const c2 = document.createElement("span");
+    c2.className = "lb-row-name";
     c2.appendChild(document.createTextNode(nick || C.nicknamePlaceholder));
     if (rank === 1) {
       const crown = document.createElement("span");
@@ -370,28 +409,75 @@
       c2.appendChild(crown);
     }
 
-    const c3 = document.createElement("td");
+    const c3 = document.createElement("span");
+    c3.className = "lb-row-serial";
     c3.textContent = D.formatCheckedSerial(serial);
 
-    const c4 = document.createElement("td");
-    c4.className = "num amt-col";
+    const c4 = document.createElement("span");
+    c4.className = "lb-row-amt";
     c4.textContent = "−¥" + D.formatRmbFen(amountFen);
 
-    const c5 = document.createElement("td");
-    c5.className = "num";
-    c5.textContent = D.formatBeijingTime(claimedAt);
+    row.append(c1, c2, c3, c4);
+    return row;
+  }
 
-    tr.append(c1, c2, c3, c4, c5);
-    els.lbTbody.appendChild(tr);
+  function renderLeaderboardRows(rows) {
+    if (!els.lbTrack) return;
+    clearNode(els.lbTrack);
+    els.lbTrack.classList.remove("is-flowing");
+    els.lbTrack.style.removeProperty("--lb-duration");
+    els.lbTrack.style.transform = "";
+
+    if (!rows.length) {
+      const empty = document.createElement("div");
+      empty.className = "lb-empty";
+      empty.textContent = C.lbEmpty;
+      els.lbTrack.appendChild(empty);
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    rows.forEach(function (r, idx) {
+      const isMe = Boolean(r.isMe) || Boolean(claimRecord && r.serial === claimRecord.serial);
+      fragment.appendChild(makeLeaderboardRow(idx + 1, r.nickname, r.serial, r.amountFen, isMe));
+    });
+    els.lbTrack.appendChild(fragment);
+
+    const reduceMotion = prefersReducedMotion();
+    const viewportH = els.lbMarquee ? els.lbMarquee.clientHeight : 280;
+    const contentH = els.lbTrack.scrollHeight;
+    const shouldFlow = !reduceMotion && rows.length >= 2 && contentH > Math.max(120, viewportH * 0.55);
+    if (!shouldFlow) return;
+
+    const clone = els.lbTrack.cloneNode(true);
+    while (clone.firstChild) {
+      const clonedRow = clone.firstChild;
+      if (clonedRow.setAttribute) clonedRow.setAttribute("aria-hidden", "true");
+      els.lbTrack.appendChild(clonedRow);
+    }
+    const durationSec = Math.max(16, rows.length * 2.4);
+    els.lbTrack.style.setProperty("--lb-duration", durationSec + "s");
+    els.lbTrack.classList.add("is-flowing");
+  }
+
+  function bindLeaderboardPause() {
+    if (!els.lbMarquee) return;
+    const pause = function () { els.lbMarquee.classList.add("is-paused"); };
+    const resume = function () { els.lbMarquee.classList.remove("is-paused"); };
+    els.lbMarquee.addEventListener("mouseenter", pause);
+    els.lbMarquee.addEventListener("mouseleave", resume);
+    els.lbMarquee.addEventListener("focusin", pause);
+    els.lbMarquee.addEventListener("focusout", resume);
+    els.lbMarquee.addEventListener("touchstart", pause, { passive: true });
+    els.lbMarquee.addEventListener("touchend", resume, { passive: true });
+    els.lbMarquee.addEventListener("touchcancel", resume, { passive: true });
   }
 
   async function refreshLeaderboard() {
-    clearNode(els.lbTbody);
-
     if (serverOnline) {
       try {
         const clientToken = S && typeof S.getOrCreateAnonId === "function" ? S.getOrCreateAnonId() : "";
-        const res = await apiJson("/api/leaderboard?limit=20", {
+        const res = await apiJson("/api/leaderboard?limit=50", {
           headers: clientToken ? { "Content-Type": "application/json", "X-Client-Token": clientToken } : { "Content-Type": "application/json" }
         });
         // Local server returns "entries"; the Cloudflare Worker returns "rows" (alias "leaderboard").
@@ -402,44 +488,42 @@
             : Array.isArray(res.leaderboard)
               ? res.leaderboard.slice()
               : [];
-        // Sort strictly by abs(amountFen) descending (most negative = #1)
         rows.sort(function (a, b) {
           return Math.abs(Number(b.amountFen || 0)) - Math.abs(Number(a.amountFen || 0));
         });
         const total = Number(res.totalClaims || rows.length);
+        const totalAmount = Number(
+          res.totalAmountFen ||
+          rows.reduce(function (sum, r) { return sum + Math.abs(Number(r.amountFen || 0)); }, 0)
+        );
         let myRank = res.myRank || null;
         if (!myRank && claimRecord) {
           const idx = rows.findIndex(function (r) { return r.serial === claimRecord.serial; });
           if (idx !== -1) myRank = idx + 1;
         }
         updateRankBadges(myRank, total);
+        updateCumulativeStats(total, totalAmount);
         els.lbNote.textContent = "";
-
-        if (!rows.length) {
-          const tr = document.createElement("tr");
-          const td = document.createElement("td");
-          td.colSpan = 5;
-          td.textContent = C.lbEmpty;
-          tr.appendChild(td);
-          els.lbTbody.appendChild(tr);
-          return;
-        }
-
-        rows.forEach(function (r, idx) {
-          const isMe = Boolean(r.isMe) || Boolean(claimRecord && r.serial === claimRecord.serial);
-          appendLeaderboardRow(idx + 1, r.nickname, r.serial, r.amountFen, r.claimedAt, isMe);
-        });
+        renderLeaderboardRows(rows);
         return;
       } catch (_) {}
     }
 
-    // Offline static mode: show only this browser's real claim
     els.lbNote.textContent = C.lbOfflineNote;
     if (claimRecord) {
       updateRankBadges(1, 1);
-      appendLeaderboardRow(1, claimRecord.nickname, claimRecord.serial, claimRecord.amountFen, claimRecord.claimedAt, true);
+      updateCumulativeStats(1, claimRecord.amountFen);
+      renderLeaderboardRows([{
+        nickname: claimRecord.nickname,
+        serial: claimRecord.serial,
+        amountFen: claimRecord.amountFen,
+        claimedAt: claimRecord.claimedAt,
+        isMe: true
+      }]);
     } else {
       updateRankBadges(null, 0);
+      updateCumulativeStats(0, 0);
+      renderLeaderboardRows([]);
     }
   }
 
@@ -488,194 +572,32 @@
   }
 
 
-  // ---------------------------------------------------------------------------
-  // Optional GitHub login + Star verification (only active when /api/stats says authEnabled: true).
-  // Session token arrives as URL fragment "#gh_session=..." and is kept in localStorage.
-  // ---------------------------------------------------------------------------
-  const GH_SESSION_KEY = "debt_dividend_gh_session_v1";
-  const ghAuth = { enabled: false, session: "", me: null };
-
-  function readGhSession() {
-    try { return localStorage.getItem(GH_SESSION_KEY) || ""; } catch (_) { return ""; }
-  }
-
-  function writeGhSession(token) {
-    try {
-      if (token) localStorage.setItem(GH_SESSION_KEY, token);
-      else localStorage.removeItem(GH_SESSION_KEY);
-    } catch (_) {}
-  }
-
-  function consumeGhFragment() {
-    let hash = "";
-    try { hash = window.location.hash || ""; } catch (_) { return ""; }
-    if (!hash || (hash.indexOf("gh_session=") === -1 && hash.indexOf("gh_error=") === -1)) return "";
-    const params = new URLSearchParams(hash.slice(1));
-    const token = params.get("gh_session") || "";
-    const err = params.get("gh_error") || "";
-    try {
-      history.replaceState(null, "", window.location.pathname + window.location.search);
-    } catch (_) {}
-    if (token && /^[A-Za-z0-9_-]{32,128}$/.test(token)) {
-      writeGhSession(token);
-      return "";
-    }
-    return err || "";
-  }
-
-  function startGithubLogin() {
-    const base = getStatsEndpoint() || window.location.origin;
-    const returnTo = window.location.origin + window.location.pathname;
-    window.location.href = base + "/api/auth/github/start?return_to=" + encodeURIComponent(returnTo);
-  }
-
-  function ensureGhRow() {
-    let row = document.getElementById("gh-auth-row");
-    if (row) return row;
-    const form = document.querySelector(".claim-form");
-    if (!form) return null;
-    row = document.createElement("div");
-    row.id = "gh-auth-row";
-    row.className = "gh-auth-row";
-    const status = document.createElement("span");
-    status.id = "gh-auth-status";
-    status.className = "gh-auth-status";
-    const btn = document.createElement("button");
-    btn.id = "btn-gh-auth";
-    btn.className = "gh-auth-btn";
-    btn.type = "button";
-    btn.addEventListener("click", function () {
-      if (ghAuth.session) {
-        apiJson("/api/auth/logout", {
-          method: "POST",
-          headers: { Authorization: "Bearer " + ghAuth.session }
-        }).catch(function () {});
-        writeGhSession("");
-        ghAuth.session = "";
-        ghAuth.me = null;
-        renderGhRow();
-      } else {
-        startGithubLogin();
-      }
-    });
-    row.appendChild(status);
-    row.appendChild(btn);
-    form.appendChild(row);
-    return row;
-  }
-
-  function renderGhRow() {
-    if (!ghAuth.enabled) {
-      const old = document.getElementById("gh-auth-row");
-      if (old) old.remove();
-      return;
-    }
-    const row = ensureGhRow();
-    if (!row) return;
-    const status = document.getElementById("gh-auth-status");
-    const btn = document.getElementById("btn-gh-auth");
-    if (!ghAuth.session || !ghAuth.me) {
-      status.textContent = "领取前先用 GitHub 登录确认 Star";
-      btn.textContent = "GitHub 登录";
-    } else if (ghAuth.me.alreadyClaimed) {
-      status.textContent = "@" + ghAuth.me.login + " 已领取过";
-      btn.textContent = "退出";
-    } else if (ghAuth.me.starred) {
-      status.textContent = "@" + ghAuth.me.login + " · Star 已确认";
-      btn.textContent = "退出";
-    } else {
-      status.textContent = "@" + ghAuth.me.login + " · 还没检测到 Star";
-      btn.textContent = "退出";
-    }
-    if (els.btnStarClaim && !claimRecord) {
-      els.btnStarClaim.textContent = ghAuth.session ? "★ 拆封领取" : "★ 用 GitHub 登录并拆封";
-    }
-  }
-
-  async function initGithubAuth() {
-    const fragError = consumeGhFragment();
-    if (!getStatsEndpoint() && !isOnlineHttp()) return;
-    let stats = null;
-    try {
-      stats = await apiJson("/api/stats", { method: "GET" });
-    } catch (_) {
-      return;
-    }
-    if (!stats || stats.authEnabled !== true) return;
-    ghAuth.enabled = true;
-    ghAuth.session = readGhSession();
-    if (ghAuth.session) {
-      try {
-        const me = await apiJson("/api/auth/me", {
-          method: "GET",
-          headers: { Authorization: "Bearer " + ghAuth.session }
-        });
-        if (me && me.authenticated) {
-          ghAuth.me = me;
-          serverOnline = true;
-          if (me.claim) {
-            claimRecord = me.claim;
-            if (S) S.saveClaim(claimRecord);
-          }
-        }
-      } catch (_) {
-        writeGhSession("");
-        ghAuth.session = "";
-        ghAuth.me = null;
-      }
-    }
-    renderGhRow();
-    if (fragError) {
-      showToast(fragError === "access_denied" ? "已取消 GitHub 登录" : "GitHub 登录没完成，请再试一次");
-    }
-  }
-
-  async function resolveGithubClaimData(nickname) {
-    try {
-      const res = await apiJson("/api/claim", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + ghAuth.session },
-        body: JSON.stringify({ nickname, mode: denomMode, perkId: "skyline-view", claimVia: "star" })
-      });
-      if (res && res.claim) {
-        if (S) S.saveClaim(res.claim);
-        return res.claim;
-      }
-    } catch (_) {}
-    // Never fabricate a local serial in verified mode; fall back to the account's existing claim if any.
-    if (ghAuth.me && ghAuth.me.claim) return ghAuth.me.claim;
-    showToast("领取没成功，请刷新后再试");
-    return null;
-  }
-
   let claimingInFlight = false;
 
   async function resolveClaimData(nickname) {
-    if (serverOnline && ghAuth.enabled) {
-      return resolveGithubClaimData(nickname);
-    }
     if (serverOnline) {
-      apiJson("/api/event", {
-        method: "POST",
-        body: JSON.stringify({ event: "star_click" })
-      }).catch(function () {});
       try {
         const clientToken = S && typeof S.getOrCreateAnonId === "function" ? S.getOrCreateAnonId() : ("tok-" + Date.now());
         const res = await apiJson("/api/claim", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Client-Token": clientToken },
-          body: JSON.stringify({ clientToken, nickname, mode: denomMode, perkId: "skyline-view", claimVia: "star" })
+          body: JSON.stringify({ clientToken, nickname, mode: denomMode, perkId: "skyline-view", claimVia: "direct" })
         });
         if (res && res.claim) {
           if (S) S.saveClaim(res.claim);
+          if (res.alreadyClaimed) showToast(C.alreadyClaimedHint);
           return res.claim;
         }
-      } catch (_) {}
+      } catch (err) {
+        const msg = (err && err.payload && (err.payload.error || err.payload.message)) || (err && err.message) || "领取没成功，请刷新后再试";
+        showToast(msg);
+        return null;
+      }
     }
 
     const localNum = String(Math.floor(10000 + Math.random() * 89999));
     if (Stats && typeof Stats.trackEvent === "function") {
-      Stats.trackEvent("claim_click", { channel: "star" });
+      Stats.trackEvent("claim_click");
     }
     const localRec = {
       serial: "LOCAL-" + localNum,
@@ -683,7 +605,7 @@
       amountFen: D.drawLocalAmountFen(),
       modeId: denomMode,
       perkId: "skyline-view",
-      claimVia: "star",
+      claimVia: "direct",
       claimedAt: new Date().toISOString()
     };
     if (S) S.saveClaim(localRec);
@@ -691,29 +613,24 @@
   }
 
   async function handleClaim() {
-    if (claimingInFlight || isAnimating || claimRecord) return;
-    if (ghAuth.enabled && !ghAuth.session) {
-      startGithubLogin();
+    if (claimingInFlight || isAnimating || claimRecord) {
+      if (claimRecord) showToast(C.alreadyClaimedHint);
       return;
     }
-    if (ghAuth.enabled && ghAuth.me && ghAuth.me.starred === false && !ghAuth.me.alreadyClaimed) {
-      if (CFG.repoUrl) {
-        try { window.open(CFG.repoUrl, "_blank", "noopener,noreferrer"); } catch (_) {}
-      }
-      showToast("还没检测到这个 GitHub 账号的 Star，点完再回来领取");
+    const nickname = readEnteredName();
+    if (!nickname) {
+      syncNameGate();
+      showToast(C.nameRequiredHint);
+      if (els.nicknameInput) els.nicknameInput.focus();
       return;
     }
     claimingInFlight = true;
     isAnimating = true;
-    if (els.btnStarClaim) els.btnStarClaim.disabled = true;
+    if (els.btnClaim) els.btnClaim.disabled = true;
 
-    const nickname = (els.nicknameInput.value || "").trim() || C.nicknamePlaceholder;
     const useBili = isOnlineHttp();
-
-    // Start idempotent claim network call immediately in parallel with the unwrap animation
     const claimPromise = resolveClaimData(nickname);
 
-    // Kick off audio vinyl brake -> Stage 2 BGM handoff immediately on user gesture
     if (AudioEngine) {
       AudioEngine.transitionToStage2(useBili, function (shouldPlay) {
         if (useBili && shouldPlay) mountBilibiliPlayer();
@@ -722,24 +639,15 @@
       mountBilibiliPlayer();
     }
 
-    if (CFG.repoUrl) {
-      try { window.open(CFG.repoUrl, "_blank", "noopener,noreferrer"); } catch (_) {}
-    }
-
     if (!prefersReducedMotion()) {
-      // Phase 1 (0.00s - 0.34s): Ribbon unties outward + gold wax seal pops & shimmers
       els.envelopeMat.classList.add("anim-ribbon");
-
       await new Promise(function (r) { setTimeout(r, 320); });
-
-      // Phase 2 (0.32s - 0.62s): Envelope lifts & fades + gold/crimson spark burst on snow canvas
       const rect = els.envelopeMat.getBoundingClientRect();
       if (ambientCtrl && typeof ambientCtrl.triggerBurst === "function") {
         ambientCtrl.triggerBurst(rect.left + rect.width / 2, rect.top + rect.height / 2);
       }
       els.envelopeMat.classList.add("anim-burst");
       els.stageSealed.classList.add("anim-fadeout");
-
       await new Promise(function (r) { setTimeout(r, 300); });
     }
 
@@ -747,19 +655,17 @@
     if (!claimRecord) {
       els.envelopeMat.classList.remove("anim-ribbon", "anim-burst");
       els.stageSealed.classList.remove("anim-fadeout");
-      if (els.btnStarClaim) els.btnStarClaim.disabled = false;
       isAnimating = false;
       claimingInFlight = false;
+      syncNameGate();
       renderAll();
       return;
     }
     if (S) S.saveClaim(claimRecord);
 
-    // Clean Stage 1 animation classes
     els.envelopeMat.classList.remove("anim-ribbon", "anim-burst");
     els.stageSealed.classList.remove("anim-fadeout");
 
-    // Phase 3 (0.62s - 1.24s): Stage 2 springs upright + amount rolls smoothly from −¥0.00
     renderAll({ animateReveal: true });
     window.scrollTo({ top: 0, behavior: "instant" });
     isAnimating = false;
@@ -807,11 +713,9 @@
       }
     }
 
-    if (isOnlineHttp()) {
-      await initGithubAuth();
-    }
+    if (S && typeof S.getOrCreateAnonId === "function") S.getOrCreateAnonId();
 
-    if (isOnlineHttp() && !(ghAuth.enabled && ghAuth.session)) {
+    if (isOnlineHttp()) {
       try {
         const clientToken = S && typeof S.getOrCreateAnonId === "function" ? S.getOrCreateAnonId() : "";
         const res = await apiJson("/api/me", {
@@ -849,9 +753,19 @@
     els.btnRandomNick.addEventListener("click", function () {
       const pool = D.FUN_NICKNAMES_ZH;
       els.nicknameInput.value = pool[Math.floor(Math.random() * pool.length)];
+      syncNameGate();
     });
 
-    els.btnStarClaim.addEventListener("click", function () { handleClaim(); });
+    els.nicknameInput.addEventListener("input", syncNameGate);
+    els.nicknameInput.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        handleClaim();
+      }
+    });
+    els.btnClaim.addEventListener("click", function () { handleClaim(); });
+    bindLeaderboardPause();
+    syncNameGate();
     els.btnSave45.addEventListener("click", function () { downloadCard("4x5"); });
     els.btnSave169.addEventListener("click", function () { downloadCard("16x9"); });
 
@@ -876,7 +790,7 @@
         if (S) S.clearClaim();
         claimRecord = null;
         claimingInFlight = false;
-        if (els.btnStarClaim) els.btnStarClaim.disabled = false;
+        syncNameGate();
         unmountBilibiliPlayer();
         if (AudioEngine) AudioEngine.stop(false);
         renderAll();

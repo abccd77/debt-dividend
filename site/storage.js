@@ -45,7 +45,7 @@
   function sanitizeNickname(raw) {
     if (typeof raw !== "string") return "";
     const trimmed = raw.trim().replace(/[\r\n\t]+/g, " ");
-    return Array.from(trimmed).slice(0, 12).join("");
+    return Array.from(trimmed).slice(0, 16).join("");
   }
 
   function validateClaimRecord(obj) {
@@ -62,7 +62,7 @@
       modeId: obj.modeId,
       perkId: obj.perkId,
       nickname: sanitizeNickname(obj.nickname || ""),
-      claimVia: obj.claimVia === "skip" ? "skip" : "star",
+      claimVia: obj.claimVia === "skip" ? "skip" : (obj.claimVia === "star" ? "star" : "direct"),
       claimedAt: typeof obj.claimedAt === "string" ? obj.claimedAt : new Date().toISOString(),
       source: obj.source === "live" ? "live" : "local"
     };

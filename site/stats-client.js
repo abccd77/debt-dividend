@@ -95,7 +95,7 @@
         mode: params.modeId,
         perkId: params.perkId,
         nickname: params.nickname || "",
-        claimVia: params.claimVia || "star"
+        claimVia: params.claimVia || "direct"
       })
     });
     if (!res.ok) throw new Error("Claim API HTTP " + res.status);

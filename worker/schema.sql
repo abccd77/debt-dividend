@@ -1,5 +1,6 @@
--- Cloudflare D1 schema for debt-dividend v8 (full parity with server/app.py).
--- Zero PII stored: only SHA-256 client_hash, daily salted ip_hash, and 1-12 char fun nickname.
+-- Cloudflare D1 schema for debt-dividend (full parity with server/app.py).
+-- Zero raw IPs stored: only SHA-256 client_hash, stable salted ip_hash, and a required display name.
+-- All statements are idempotent / backward-compatible with existing production `debt-dividend-db`.
 
 CREATE TABLE IF NOT EXISTS counters (
   key TEXT PRIMARY KEY,
@@ -15,7 +16,7 @@ CREATE TABLE IF NOT EXISTS claims (
   nickname TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT '0-14',
   perk_id TEXT NOT NULL DEFAULT 'skyline-view',
-  claim_via TEXT NOT NULL DEFAULT 'star',
+  claim_via TEXT NOT NULL DEFAULT 'direct',
   created_at TEXT NOT NULL
 );
 
@@ -30,30 +31,20 @@ CREATE INDEX IF NOT EXISTS idx_claims_rank ON claims (amount_fen DESC, seq ASC);
 CREATE INDEX IF NOT EXISTS idx_claims_created_at ON claims (created_at);
 CREATE INDEX IF NOT EXISTS idx_rate_limits_day ON ip_rate_limits (utc_day);
 
--- Optional GitHub OAuth migration (non-destructive). Apply each statement once;
--- "duplicate column name" on the ALTERs simply means it was already applied.
--- No raw GitHub access tokens are stored: access_token_enc stays NULL (Star is checked in the callback).
-ALTER TABLE claims ADD COLUMN github_user_id TEXT;
-ALTER TABLE claims ADD COLUMN github_login TEXT;
-ALTER TABLE claims ADD COLUMN starred_verified_at INTEGER;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_claims_github_user ON claims(github_user_id) WHERE github_user_id IS NOT NULL;
+-- One-claim-per-person: durable salted IP hash on each claim.
+-- SQLite/D1 has no "ADD COLUMN IF NOT EXISTS"; re-running this ALTER on a DB that
+-- already has the column fails with "duplicate column name" and can be ignored.
+-- The Worker also applies the same ALTER at runtime so a deploy stays compatible
+-- even if this file is not executed first.
+ALTER TABLE claims ADD COLUMN ip_hash TEXT;
+CREATE INDEX IF NOT EXISTS idx_claims_ip_hash ON claims(ip_hash);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_claims_ip_hash_unique ON claims(ip_hash) WHERE ip_hash IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS github_sessions (
-  token_hash TEXT PRIMARY KEY,
-  github_user_id TEXT NOT NULL,
-  github_login TEXT NOT NULL,
-  access_token_enc TEXT,
-  starred INTEGER NOT NULL DEFAULT 0,
-  starred_verified_at INTEGER,
-  created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_github_sessions_expires ON github_sessions (expires_at);
-
-CREATE TABLE IF NOT EXISTS oauth_states (
-  state_hash TEXT PRIMARY KEY,
-  return_to TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at);
+-- Legacy optional GitHub OAuth tables/columns from the previous release.
+-- Kept so existing production D1 stays readable; claiming no longer uses them.
+-- ALTER TABLE claims ADD COLUMN github_user_id TEXT;
+-- ALTER TABLE claims ADD COLUMN github_login TEXT;
+-- ALTER TABLE claims ADD COLUMN starred_verified_at INTEGER;
+-- CREATE UNIQUE INDEX IF NOT EXISTS idx_claims_github_user ON claims(github_user_id) WHERE github_user_id IS NOT NULL;
+-- CREATE TABLE IF NOT EXISTS github_sessions (...);
+-- CREATE TABLE IF NOT EXISTS oauth_states (...);

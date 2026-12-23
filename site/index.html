@@ -69,11 +69,13 @@
       <p class="sealed-subtitle">一份留给你的年末特别「股份」礼封，拆封即可确认。</p>
 
       <div class="claim-form">
+        <label class="name-label" for="nickname-input">领取人姓名</label>
         <div class="alias-row">
-          <input id="nickname-input" class="alias-input" type="text" maxlength="20" placeholder="圣诞幸运儿" autocomplete="off" />
-          <button id="btn-random-nick" class="dice-btn" type="button" title="随机代号" aria-label="随机代号">🎲</button>
+          <input id="nickname-input" class="alias-input" type="text" maxlength="16" placeholder="请输入姓名" autocomplete="name" required />
+          <button id="btn-random-nick" class="dice-btn" type="button" title="随机姓名" aria-label="随机姓名">🎲</button>
         </div>
-        <button id="btn-star-claim" class="btn-primary" type="button">★ 点 Star 并拆封领取</button>
+        <p id="name-hint" class="name-hint">请先填写姓名后再领取</p>
+        <button id="btn-claim" class="btn-primary" type="button" disabled>拆封领取</button>
       </div>
     </section>
 
@@ -149,23 +151,21 @@
             </div>
             <div class="lb-head-right">
               <span id="lb-my-rank" class="lb-my-rank"></span>
-              <a class="gh-star-link lb-star-link" href="https://github.com/abccd77/debt-dividend" target="_blank" rel="noopener noreferrer">去 GitHub 点个 Star ↗</a>
               <button id="btn-reset" class="reset-btn" type="button" hidden>重置</button>
             </div>
           </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>代号</th>
-                  <th>编号</th>
-                  <th class="num">账面估值</th>
-                  <th class="num">时间 (UTC+8)</th>
-                </tr>
-              </thead>
-              <tbody id="lb-tbody"></tbody>
-            </table>
+          <div class="lb-stats" aria-live="polite">
+            <div class="lb-stat">
+              <span class="lb-stat-label">累计领取</span>
+              <strong id="lb-total-people" class="lb-stat-value">0 人</strong>
+            </div>
+            <div class="lb-stat">
+              <span class="lb-stat-label">累计金额</span>
+              <strong id="lb-total-amount" class="lb-stat-value">−¥0.00</strong>
+            </div>
+          </div>
+          <div id="lb-marquee" class="lb-marquee" tabindex="0" aria-label="负债榜滚动名单">
+            <div id="lb-track" class="lb-track"></div>
           </div>
           <p id="lb-note" class="panel-footnote"></p>
         </div>
@@ -222,8 +222,6 @@
 
         <footer class="outer-footer claimed-footer">
           <span>纯属开源前端演示，非真实金融发行或债权凭证</span>
-          <span class="footer-sep" aria-hidden="true">·</span>
-          <a class="gh-star-link footer-star-link" href="https://github.com/abccd77/debt-dividend" target="_blank" rel="noopener noreferrer">去 GitHub 点个 Star ↗</a>
         </footer>
       </section>
     </section>
@@ -231,8 +229,6 @@
 
   <footer id="sealed-footer" class="outer-footer">
     <span>纯属开源前端演示，非真实证券或金融发行</span>
-    <span class="footer-sep" aria-hidden="true">·</span>
-    <a class="gh-star-link footer-star-link" href="https://github.com/abccd77/debt-dividend" target="_blank" rel="noopener noreferrer">去 GitHub 点个 Star ↗</a>
   </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

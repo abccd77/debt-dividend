@@ -22,14 +22,14 @@ A zero-dependency, two-stage **Zero-Spoiler Holiday Gift Envelope → Pure-Black
 
 ## Key Features
 
-- **Zero-Spoiler Stage 1**: Matte obsidian (`#0B0D11`) holiday gift envelope keeps the plot twist hidden until unwrap, with a single primary Star-and-unwrap prompt linking directly to `https://github.com/abccd77/debt-dividend`.
+- **Zero-Spoiler Stage 1**: Matte obsidian (`#0B0D11`) holiday gift envelope keeps the plot twist hidden until unwrap. Visitors enter a name, then unwrap directly.
 - **Stage 2 Reveal & Satirical Ledger**: Unwraps into the `3333.HK` fictional certificate card with a unique virtual liability share, witty tier badge, checked serial (`EG-2026-XXXXX-XX`), **100.00% reconciled 4-row HKEX 2023 Interim Report liability ledger**, and side-by-side comparison against the Dec 2026 Trump Accounts / SpaceX benchmark.
 - **One-Click HD PNG Share Cards**: Pure client-side Canvas 2D export in `16:9` (`1200×675`) and `4:5` (`1200×1500`) with zero external CDNs or QR codes.
 - **Locked Official Bilibili Embed (Zero Audio Binaries)**: Stage 1 uses a gentle public-domain *Jingle Bells* Web Audio music-box synth (muted/toggleable). On unwrap, Stage 2 mounts the official Bilibili player `<iframe>` (`BV1sTgo6cE9t`, `t=12`) with a direct fallback link and zero bundled MP3/WAV/M4A files.
 - **Honest Deployment Modes**:
   - **GitHub Pages (`site/`)**: Pure static frontend; shows honest local status until an optional `statsEndpoint` is configured (no fabricated online visitor counts). Normal visitors do not see a reset button (`?demo=1` reveals local debug reset).
   - **Local Full Backend (`server/app.py`)**: Strictly `127.0.0.1` Python 3 + SQLite WAL server with `HttpOnly` cookie + token-hash deduplication, live leaderboard, and `/admin` dashboard.
-  - **Optional Cloudflare Worker (`worker/`)**: D1 schema and Worker reference (`POST /api/claim`, `GET /api/me`, `GET /api/leaderboard`, `POST /api/event`, `GET /api/stats`) for cross-device persistence.
+  - **Optional Cloudflare Worker (`worker/`)**: D1 schema and Worker reference (`POST /api/claim`, `GET /api/me`, `GET /api/leaderboard`, `POST /api/event`, `GET /api/stats`) for cumulative persistence and one-claim-per-person enforcement.
 
 ## Quick Local Play-Test (Full Backend + `/admin`)
 

@@ -18,11 +18,3 @@ database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 # [[kv_namespaces]]
 # binding = "KV"
 # id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
-
-# Optional GitHub OAuth (cross-device dedup + real Star verification).
-# Leave unset to keep anonymous device-token mode. Set via secrets, never commit values:
-#   npx wrangler secret put GITHUB_CLIENT_ID --config worker/wrangler.toml
-#   npx wrangler secret put GITHUB_CLIENT_SECRET --config worker/wrangler.toml
-#   npx wrangler secret put SESSION_SECRET --config worker/wrangler.toml   # optional
-# OAuth App callback URL:
-#   https://debt-dividend-stats.debt-dividend-api.workers.dev/api/auth/github/callback

@@ -3,7 +3,7 @@
  * Locked to pure black (#0B0D11), pure Chinese, and official Bilibili embed BV1sTgo6cE9t (t=12s).
  */
 window.DEBT_DIVIDEND_CONFIG = Object.freeze({
-  statsEndpoint: "",
+  statsEndpoint: "https://debt-dividend-stats.debt-dividend-api.workers.dev",
   enableLocalDebugStats: false,
   repoUrl: "https://github.com/abccd77/debt-dividend",
   bilibiliBvid: "BV1sTgo6cE9t",

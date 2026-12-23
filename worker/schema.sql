@@ -29,3 +29,31 @@ CREATE TABLE IF NOT EXISTS ip_rate_limits (
 CREATE INDEX IF NOT EXISTS idx_claims_rank ON claims (amount_fen DESC, seq ASC);
 CREATE INDEX IF NOT EXISTS idx_claims_created_at ON claims (created_at);
 CREATE INDEX IF NOT EXISTS idx_rate_limits_day ON ip_rate_limits (utc_day);
+
+-- Optional GitHub OAuth migration (non-destructive). Apply each statement once;
+-- "duplicate column name" on the ALTERs simply means it was already applied.
+-- No raw GitHub access tokens are stored: access_token_enc stays NULL (Star is checked in the callback).
+ALTER TABLE claims ADD COLUMN github_user_id TEXT;
+ALTER TABLE claims ADD COLUMN github_login TEXT;
+ALTER TABLE claims ADD COLUMN starred_verified_at INTEGER;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_claims_github_user ON claims(github_user_id) WHERE github_user_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS github_sessions (
+  token_hash TEXT PRIMARY KEY,
+  github_user_id TEXT NOT NULL,
+  github_login TEXT NOT NULL,
+  access_token_enc TEXT,
+  starred INTEGER NOT NULL DEFAULT 0,
+  starred_verified_at INTEGER,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_github_sessions_expires ON github_sessions (expires_at);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  return_to TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at);

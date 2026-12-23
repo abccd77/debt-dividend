@@ -1,5 +1,5 @@
 {
-  "statsEndpoint": "",
+  "statsEndpoint": "https://debt-dividend-stats.debt-dividend-api.workers.dev",
   "enableLocalDebugStats": false,
   "repoUrl": "https://github.com/abccd77/debt-dividend",
   "bilibiliBvid": "BV1sTgo6cE9t",

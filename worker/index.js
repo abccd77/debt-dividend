@@ -82,7 +82,7 @@ function getCorsHeaders(request, env) {
   const allowedRaw = String(env.ALLOWED_ORIGINS || "*").trim();
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Client-Token",
+    "Access-Control-Allow-Headers": "Content-Type, X-Client-Token, Authorization",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin"
   };
@@ -239,6 +239,350 @@ async function getTotalClaimsD1(db) {
   return Number(r?.cnt || 0);
 }
 
+// ---------------------------------------------------------------------------
+// Optional GitHub OAuth cross-device dedup + real Star verification.
+// Entirely gated: when GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET are absent,
+// every route below stays inert and the anonymous device-token flow is unchanged.
+// Least privilege: no OAuth scope is requested. GitHub docs ("Scopes for OAuth apps"):
+// "(no scope)" grants read-only access to public information; and listing starred
+// repositories notes an authenticated request works "even if the token has no OAuth scopes".
+// The GitHub access token is used inside the callback only and never stored.
+// ---------------------------------------------------------------------------
+
+const GH_REPO_OWNER = "abccd77";
+const GH_REPO_NAME = "debt-dividend";
+const GH_STATE_TTL_SEC = 600;
+const GH_SESSION_TTL_SEC = 2 * 3600;
+const GH_DEFAULT_RETURN_PATH = "/debt-dividend/";
+const GH_SESSION_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
+
+function isOauthEnabled(env) {
+  return Boolean(env && env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+}
+
+function base64UrlEncode(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function randomUrlToken(byteLen = 32) {
+  const bytes = new Uint8Array(byteLen);
+  crypto.getRandomValues(bytes);
+  return base64UrlEncode(bytes);
+}
+
+function allowedOriginList(env) {
+  const raw = String(env.ALLOWED_ORIGINS || "").trim();
+  if (!raw || raw === "*") return ["https://abccd77.github.io"];
+  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function defaultReturnTo(env) {
+  return allowedOriginList(env)[0] + GH_DEFAULT_RETURN_PATH;
+}
+
+// Strict allowlist: must parse as URL, origin must be in ALLOWED_ORIGINS, no credentials.
+function validateReturnTo(raw, env) {
+  const fallback = defaultReturnTo(env);
+  if (!raw || typeof raw !== "string" || raw.length > 512) return fallback;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return fallback;
+  }
+  if (u.username || u.password) return fallback;
+  if (!allowedOriginList(env).includes(u.origin)) return fallback;
+  if (u.protocol !== "https:" && u.hostname !== "localhost" && u.hostname !== "127.0.0.1") return fallback;
+  u.hash = "";
+  return u.toString();
+}
+
+function redirectResponse(location) {
+  return new Response(null, {
+    status: 302,
+    headers: { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }
+  });
+}
+
+function redirectWithFragment(returnTo, params) {
+  const frag = Object.keys(params)
+    .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(params[k]))
+    .join("&");
+  return redirectResponse(returnTo + "#" + frag);
+}
+
+function callbackUrl(request) {
+  const u = new URL(request.url);
+  return u.origin + "/api/auth/github/callback";
+}
+
+function extractBearer(request) {
+  const h = (request.headers.get("Authorization") || "").trim();
+  const m = h.match(/^Bearer\s+(\S+)$/i);
+  if (!m) return "";
+  return GH_SESSION_TOKEN_RE.test(m[1]) ? m[1] : "";
+}
+
+async function hashSessionToken(token, env) {
+  const secret = String(env.SESSION_SECRET || env.IP_HASH_SALT || "debt-dividend-v8-session-salt");
+  return sha256Hex("gh-session:" + secret + ":" + token);
+}
+
+async function hashOauthState(state, env) {
+  const secret = String(env.SESSION_SECRET || env.IP_HASH_SALT || "debt-dividend-v8-session-salt");
+  return sha256Hex("gh-state:" + secret + ":" + state);
+}
+
+async function loadGithubSession(request, env) {
+  const token = extractBearer(request);
+  if (!token) return null;
+  const tokenHash = await hashSessionToken(token, env);
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB
+    .prepare("SELECT * FROM github_sessions WHERE token_hash = ?")
+    .bind(tokenHash)
+    .first();
+  if (!row) return null;
+  if (Number(row.expires_at) <= now) {
+    await env.DB.prepare("DELETE FROM github_sessions WHERE token_hash = ?").bind(tokenHash).run();
+    return null;
+  }
+  return row;
+}
+
+async function findClaimByGithubUser(db, githubUserId) {
+  return db
+    .prepare("SELECT * FROM claims WHERE github_user_id = ?")
+    .bind(String(githubUserId))
+    .first();
+}
+
+async function claimPayload(db, row, alreadyClaimed) {
+  const [myRank, totalClaims, stats] = await Promise.all([
+    getRankForRowD1(db, row),
+    getTotalClaimsD1(db),
+    readStatsD1(db)
+  ]);
+  return { alreadyClaimed, claim: rowToClaim(row), myRank, totalClaims, stats };
+}
+
+async function handleGithubStart(request, env) {
+  if (!isOauthEnabled(env)) {
+    return jsonResponse({ error: "auth_not_configured", authEnabled: false }, 503, request, env);
+  }
+  const url = new URL(request.url);
+  const returnTo = validateReturnTo(url.searchParams.get("return_to"), env);
+  const state = randomUrlToken(32);
+  const now = Math.floor(Date.now() / 1000);
+  await env.DB.prepare("DELETE FROM oauth_states WHERE expires_at <= ?").bind(now).run();
+  await env.DB
+    .prepare("INSERT INTO oauth_states (state_hash, return_to, created_at, expires_at) VALUES (?, ?, ?, ?)")
+    .bind(await hashOauthState(state, env), returnTo, now, now + GH_STATE_TTL_SEC)
+    .run();
+
+  // No "scope" parameter on purpose (least privilege, see note above).
+  const auth = new URL("https://github.com/login/oauth/authorize");
+  auth.searchParams.set("client_id", String(env.GITHUB_CLIENT_ID));
+  auth.searchParams.set("redirect_uri", callbackUrl(request));
+  auth.searchParams.set("state", state);
+  auth.searchParams.set("allow_signup", "false");
+  return redirectResponse(auth.toString());
+}
+
+async function githubApiGet(path, accessToken) {
+  return fetch("https://api.github.com" + path, {
+    method: "GET",
+    headers: {
+      Authorization: "Bearer " + accessToken,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "debt-dividend-stats",
+      "X-GitHub-Api-Version": "2022-11-28"
+    }
+  });
+}
+
+async function handleGithubCallback(request, env) {
+  if (!isOauthEnabled(env)) {
+    return jsonResponse({ error: "auth_not_configured", authEnabled: false }, 503, request, env);
+  }
+  const url = new URL(request.url);
+  const state = (url.searchParams.get("state") || "").trim();
+  const code = (url.searchParams.get("code") || "").trim();
+  const ghError = url.searchParams.get("error");
+  const now = Math.floor(Date.now() / 1000);
+
+  if (!state || state.length > 128) {
+    return jsonResponse({ error: "invalid_state" }, 400, request, env);
+  }
+  const stateHash = await hashOauthState(state, env);
+  const stateRow = await env.DB
+    .prepare("SELECT * FROM oauth_states WHERE state_hash = ?")
+    .bind(stateHash)
+    .first();
+  if (!stateRow) {
+    return jsonResponse({ error: "invalid_state" }, 400, request, env);
+  }
+  // Single use: consume immediately.
+  await env.DB.prepare("DELETE FROM oauth_states WHERE state_hash = ?").bind(stateHash).run();
+  const returnTo = validateReturnTo(stateRow.return_to, env);
+  if (Number(stateRow.expires_at) <= now) {
+    return redirectWithFragment(returnTo, { gh_error: "state_expired" });
+  }
+  if (ghError || !code) {
+    return redirectWithFragment(returnTo, { gh_error: ghError === "access_denied" ? "access_denied" : "missing_code" });
+  }
+
+  try {
+    const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "debt-dividend-stats" },
+      body: JSON.stringify({
+        client_id: String(env.GITHUB_CLIENT_ID),
+        client_secret: String(env.GITHUB_CLIENT_SECRET),
+        code,
+        redirect_uri: callbackUrl(request)
+      })
+    });
+    const tokenJson = tokenRes.ok ? await tokenRes.json() : null;
+    const accessToken = tokenJson && typeof tokenJson.access_token === "string" ? tokenJson.access_token : "";
+    if (!accessToken) {
+      return redirectWithFragment(returnTo, { gh_error: "token_exchange_failed" });
+    }
+
+    const userRes = await githubApiGet("/user", accessToken);
+    if (!userRes.ok) return redirectWithFragment(returnTo, { gh_error: "user_lookup_failed" });
+    const user = await userRes.json();
+    const githubUserId = user && (typeof user.id === "number" || typeof user.id === "string") ? String(user.id) : "";
+    const githubLogin = user && typeof user.login === "string" ? user.login.slice(0, 64) : "";
+    if (!githubUserId) return redirectWithFragment(returnTo, { gh_error: "user_lookup_failed" });
+
+    // Real Star check, read-only. 204 = starred, 404 = not starred.
+    const starRes = await githubApiGet(
+      "/user/starred/" + GH_REPO_OWNER + "/" + GH_REPO_NAME,
+      accessToken
+    );
+    let starred;
+    if (starRes.status === 204) starred = 1;
+    else if (starRes.status === 404) starred = 0;
+    else return redirectWithFragment(returnTo, { gh_error: "star_check_failed" });
+
+    const sessionToken = randomUrlToken(32);
+    await env.DB.prepare("DELETE FROM github_sessions WHERE expires_at <= ?").bind(now).run();
+    await env.DB
+      .prepare(
+        "INSERT INTO github_sessions (token_hash, github_user_id, github_login, access_token_enc, starred, starred_verified_at, created_at, expires_at) " +
+        "VALUES (?, ?, ?, NULL, ?, ?, ?, ?)"
+      )
+      .bind(await hashSessionToken(sessionToken, env), githubUserId, githubLogin, starred, now, now, now + GH_SESSION_TTL_SEC)
+      .run();
+
+    return redirectWithFragment(returnTo, { gh_session: sessionToken });
+  } catch (_) {
+    return redirectWithFragment(returnTo, { gh_error: "oauth_failed" });
+  }
+}
+
+async function handleAuthMe(request, env) {
+  if (!isOauthEnabled(env)) {
+    return jsonResponse({ authenticated: false, authEnabled: false }, 200, request, env);
+  }
+  const session = await loadGithubSession(request, env);
+  if (!session) {
+    return jsonResponse({ authenticated: false, authEnabled: true }, 401, request, env);
+  }
+  const row = await findClaimByGithubUser(env.DB, session.github_user_id);
+  const myRank = row ? await getRankForRowD1(env.DB, row) : null;
+  return jsonResponse(
+    {
+      authenticated: true,
+      authEnabled: true,
+      login: session.github_login,
+      userId: String(session.github_user_id),
+      starred: Number(session.starred) === 1,
+      starredVerifiedAt: session.starred_verified_at ? Number(session.starred_verified_at) : null,
+      expiresAt: Number(session.expires_at),
+      alreadyClaimed: Boolean(row),
+      claim: row ? rowToClaim(row) : null,
+      myRank
+    },
+    200,
+    request,
+    env
+  );
+}
+
+async function handleAuthLogout(request, env) {
+  const token = extractBearer(request);
+  if (token && env.DB) {
+    await env.DB
+      .prepare("DELETE FROM github_sessions WHERE token_hash = ?")
+      .bind(await hashSessionToken(token, env))
+      .run();
+  }
+  return jsonResponse({ ok: true, authenticated: false }, 200, request, env);
+}
+
+// OAuth-mode claim: requires a valid session verified as starred; dedup on github_user_id.
+async function handleOauthClaim(request, env) {
+  const allowed = await checkIpRateLimitD1(env.DB, request, env);
+  if (!allowed) return jsonResponse({ error: "Daily rate limit exceeded" }, 429, request, env);
+
+  const session = await loadGithubSession(request, env);
+  if (!session) {
+    return jsonResponse({ error: "github_login_required", authEnabled: true }, 401, request, env);
+  }
+
+  const parsed = await parseJsonBody(request);
+  if (parsed.error) return jsonResponse({ error: parsed.error }, parsed.status, request, env);
+
+  const githubUserId = String(session.github_user_id);
+  const existingByGh = await findClaimByGithubUser(env.DB, githubUserId);
+  if (existingByGh) {
+    return jsonResponse(await claimPayload(env.DB, existingByGh, true), 200, request, env);
+  }
+
+  if (Number(session.starred) !== 1) {
+    return jsonResponse({ error: "star_required", starred: false, login: session.github_login }, 403, request, env);
+  }
+
+  const mode = parsed.data.mode && VALID_MODES.has(parsed.data.mode) ? parsed.data.mode : "0-14";
+  const perkId = parsed.data.perkId && PERK_ID_RE.test(String(parsed.data.perkId))
+    ? String(parsed.data.perkId)
+    : "skyline-view";
+  const nickname = sanitizeNickname(parsed.data.nickname);
+  const claimVia = parsed.data.claimVia === "skip" ? "skip" : "star";
+  // Stable per-account client_hash keeps the legacy UNIQUE(client_hash) meaningful across devices.
+  const clientHash = await sha256Hex("gh-user:" + String(env.IP_HASH_SALT || "") + ":" + githubUserId);
+  const verifiedAt = Number(session.starred_verified_at || Math.floor(Date.now() / 1000));
+  const nowIso = new Date().toISOString();
+
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    const maxRow = await env.DB.prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq FROM claims").first();
+    const nextSeq = Number(maxRow?.next_seq || 1);
+    const serial = formatSerial(nextSeq);
+    const amountFen = drawWeightedAmountFen();
+    const tier = classifyTier(amountFen);
+    try {
+      await env.DB
+        .prepare(
+          "INSERT INTO claims (client_hash, serial, amount_fen, tier_id, nickname, mode, perk_id, claim_via, created_at, github_user_id, github_login, starred_verified_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
+        .bind(clientHash, serial, amountFen, tier.id, nickname, mode, perkId, claimVia, nowIso, githubUserId, session.github_login, verifiedAt)
+        .run();
+      const inserted = await env.DB.prepare("SELECT * FROM claims WHERE client_hash = ?").bind(clientHash).first();
+      return jsonResponse(await claimPayload(env.DB, inserted, false), 200, request, env);
+    } catch (_) {
+      const raced = await findClaimByGithubUser(env.DB, githubUserId);
+      if (raced) return jsonResponse(await claimPayload(env.DB, raced, true), 200, request, env);
+      // serial / amount collision -> retry
+    }
+  }
+  return jsonResponse({ error: "Could not allocate unique claim" }, 500, request, env);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -254,7 +598,22 @@ export default {
 
     if (pathname === "/api/stats" && request.method === "GET") {
       const stats = await readStatsD1(env.DB);
+      stats.authEnabled = isOauthEnabled(env);
+      stats.starCheckRequired = isOauthEnabled(env);
       return jsonResponse(stats, 200, request, env);
+    }
+
+    if (pathname === "/api/auth/github/start" && request.method === "GET") {
+      return handleGithubStart(request, env);
+    }
+    if (pathname === "/api/auth/github/callback" && request.method === "GET") {
+      return handleGithubCallback(request, env);
+    }
+    if (pathname === "/api/auth/me" && request.method === "GET") {
+      return handleAuthMe(request, env);
+    }
+    if (pathname === "/api/auth/logout" && request.method === "POST") {
+      return handleAuthLogout(request, env);
     }
 
     if (pathname === "/api/me" && request.method === "GET") {
@@ -340,6 +699,9 @@ export default {
     }
 
     if (pathname === "/api/claim" && request.method === "POST") {
+      if (isOauthEnabled(env)) {
+        return handleOauthClaim(request, env);
+      }
       const allowed = await checkIpRateLimitD1(env.DB, request, env);
       if (!allowed) return jsonResponse({ error: "Daily rate limit exceeded" }, 429, request, env);
 

@@ -256,3 +256,240 @@ test("IP rate-limit returns 429 and never stores raw IP", async () => {
     assert.ok(!key.includes("203.0.113.10"));
   }
 });
+
+// ---- GitHub OAuth (optional) coverage ----
+import { webcrypto } from "node:crypto";
+
+function createOauthMockD1() {
+  const base = createMockD1();
+  const claims = base._claims;
+  const states = new Map();
+  const sessions = new Map();
+  const basePrepare = base.prepare.bind(base);
+  return {
+    _claims: claims,
+    _rateLimits: base._rateLimits,
+    _states: states,
+    _sessions: sessions,
+    prepare(sql) {
+      const norm = sql.replace(/\s+/g, " ");
+      const handled = (args) => ({
+        async run() {
+          if (norm.includes("DELETE FROM oauth_states WHERE expires_at <= ?")) {
+            for (const [k, v] of states) if (v.expires_at <= args[0]) states.delete(k);
+            return { success: true };
+          }
+          if (norm.includes("INSERT INTO oauth_states")) {
+            const [state_hash, return_to, created_at, expires_at] = args;
+            states.set(state_hash, { state_hash, return_to, created_at, expires_at });
+            return { success: true };
+          }
+          if (norm.includes("DELETE FROM oauth_states WHERE state_hash = ?")) {
+            states.delete(args[0]);
+            return { success: true };
+          }
+          if (norm.includes("DELETE FROM github_sessions WHERE expires_at <= ?")) {
+            for (const [k, v] of sessions) if (v.expires_at <= args[0]) sessions.delete(k);
+            return { success: true };
+          }
+          if (norm.includes("INSERT INTO github_sessions")) {
+            const [token_hash, github_user_id, github_login, starred, starred_verified_at, created_at, expires_at] = args;
+            assert.ok(norm.includes("NULL"), "access_token_enc must be NULL (no stored GitHub token)");
+            sessions.set(token_hash, { token_hash, github_user_id, github_login, access_token_enc: null, starred, starred_verified_at, created_at, expires_at });
+            return { success: true };
+          }
+          if (norm.includes("DELETE FROM github_sessions WHERE token_hash = ?")) {
+            sessions.delete(args[0]);
+            return { success: true };
+          }
+          if (norm.includes("INSERT INTO ip_rate_limits") || norm.includes("INSERT INTO counters")) {
+            return basePrepare(sql).bind(...args).run();
+          }
+          if (norm.includes("INSERT INTO claims")) {
+            const withGh = norm.includes("github_user_id");
+            const [client_hash, serial, amount_fen, tier_id, nickname, mode, perk_id, claim_via, created_at] = args;
+            if (claims.some((c) => c.client_hash === client_hash)) throw new Error("UNIQUE constraint failed: claims.client_hash");
+            if (claims.some((c) => c.serial === serial)) throw new Error("UNIQUE constraint failed: claims.serial");
+            if (claims.some((c) => c.amount_fen === amount_fen)) throw new Error("UNIQUE constraint failed: claims.amount_fen");
+            const github_user_id = withGh ? args[9] : null;
+            if (github_user_id && claims.some((c) => c.github_user_id === github_user_id)) {
+              throw new Error("UNIQUE constraint failed: claims.github_user_id");
+            }
+            const seq = claims.length ? Math.max(...claims.map((c) => c.seq)) + 1 : 1;
+            claims.push({ seq, client_hash, serial, amount_fen, tier_id, nickname, mode, perk_id, claim_via, created_at, github_user_id, github_login: withGh ? args[10] : null });
+            return { success: true };
+          }
+          throw new Error("Unhandled oauth run SQL: " + sql);
+        },
+        async first() {
+          if (norm.includes("SELECT * FROM oauth_states WHERE state_hash = ?")) return states.get(args[0]) || null;
+          if (norm.includes("SELECT * FROM github_sessions WHERE token_hash = ?")) return sessions.get(args[0]) || null;
+          if (norm.includes("SELECT * FROM claims WHERE github_user_id = ?")) return claims.find((c) => c.github_user_id === args[0]) || null;
+          return basePrepare(sql).bind(...args).first();
+        },
+        async all() {
+          return basePrepare(sql).bind(...args).all();
+        }
+      });
+      return {
+        bind(...args) { return handled(args); },
+        first() { return basePrepare(sql).first(); },
+        all() { return basePrepare(sql).all(); }
+      };
+    }
+  };
+}
+
+const OAUTH_ENV = { GITHUB_CLIENT_ID: "test-client-id", GITHUB_CLIENT_SECRET: "test-client-secret" };
+
+function mockGithub({ user = { id: 4242, login: "octo-tester" }, starred = true } = {}) {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url === "https://github.com/login/oauth/access_token") {
+      const body = JSON.parse(init.body);
+      assert.equal(body.client_secret, "test-client-secret");
+      return new Response(JSON.stringify({ access_token: "gho_mock_access_token", token_type: "bearer" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url === "https://api.github.com/user") {
+      assert.equal(init.headers["User-Agent"], "debt-dividend-stats");
+      return new Response(JSON.stringify(user), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (url === "https://api.github.com/user/starred/abccd77/debt-dividend") {
+      return new Response(null, { status: starred ? 204 : 404 });
+    }
+    throw new Error("Unexpected fetch " + url);
+  };
+  return { calls, restore() { globalThis.fetch = original; } };
+}
+
+async function loginAndGetSession(env, opts) {
+  const start = await worker.fetch(makeReq("/api/auth/github/start?return_to=" + encodeURIComponent("https://abccd77.github.io/debt-dividend/")), env);
+  assert.equal(start.status, 302);
+  const loc = new URL(start.headers.get("Location"));
+  assert.equal(loc.origin + loc.pathname, "https://github.com/login/oauth/authorize");
+  assert.equal(loc.searchParams.get("scope"), null, "least privilege: no scope requested");
+  assert.equal(loc.searchParams.get("client_id"), "test-client-id");
+  assert.equal(loc.searchParams.get("redirect_uri"), "https://worker.example/api/auth/github/callback");
+  const state = loc.searchParams.get("state");
+  assert.ok(state && state.length >= 32);
+  const gh = mockGithub(opts);
+  let cb;
+  try {
+    cb = await worker.fetch(makeReq("/api/auth/github/callback?code=mock-code&state=" + encodeURIComponent(state)), env);
+  } finally {
+    gh.restore();
+  }
+  assert.equal(cb.status, 302);
+  const back = cb.headers.get("Location");
+  assert.ok(back.startsWith("https://abccd77.github.io/debt-dividend/#gh_session="), back);
+  const session = decodeURIComponent(back.split("#gh_session=")[1]);
+  return { session, state };
+}
+
+test("OAuth off: stats reports authEnabled false, auth routes answer cleanly, anonymous claim unchanged", async () => {
+  const env = makeEnv(createOauthMockD1());
+  const stats = await (await worker.fetch(makeReq("/api/stats"), env)).json();
+  assert.equal(stats.mode, "live");
+  assert.equal(stats.authEnabled, false);
+  assert.equal(stats.starCheckRequired, false);
+
+  const pre = await worker.fetch(makeReq("/api/stats", "OPTIONS"), env);
+  assert.ok((pre.headers.get("Access-Control-Allow-Headers") || "").includes("Authorization"));
+
+  const start = await worker.fetch(makeReq("/api/auth/github/start"), env);
+  assert.equal(start.status, 503);
+  assert.equal((await start.json()).error, "auth_not_configured");
+  const cb = await worker.fetch(makeReq("/api/auth/github/callback?code=x&state=y"), env);
+  assert.equal(cb.status, 503);
+
+  const me = await worker.fetch(makeReq("/api/auth/me"), env);
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).authenticated, false);
+
+  const claim = await worker.fetch(makeReq("/api/claim", "POST", { clientToken: "anon-oauth-off-0001", nickname: "匿名照旧" }), env);
+  assert.equal(claim.status, 200);
+  assert.equal((await claim.json()).alreadyClaimed, false);
+});
+
+test("OAuth on: start validates return_to, stores single-use state; bad/replayed state rejected", async () => {
+  const db = createOauthMockD1();
+  const env = makeEnv(db, OAUTH_ENV);
+  const stats = await (await worker.fetch(makeReq("/api/stats"), env)).json();
+  assert.equal(stats.authEnabled, true);
+
+  const evil = await worker.fetch(makeReq("/api/auth/github/start?return_to=" + encodeURIComponent("https://evil.example/phish")), env);
+  assert.equal(evil.status, 302);
+  const stored = Array.from(db._states.values());
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].return_to, "https://abccd77.github.io/debt-dividend/");
+
+  const bad = await worker.fetch(makeReq("/api/auth/github/callback?code=abc&state=forged-state-value"), env);
+  assert.equal(bad.status, 400);
+
+  const { session, state } = await loginAndGetSession(env);
+  assert.ok(session.length >= 32);
+  for (const k of db._sessions.keys()) assert.notEqual(k, session, "only the session hash is stored");
+  const replay = await worker.fetch(makeReq("/api/auth/github/callback?code=abc&state=" + encodeURIComponent(state)), env);
+  assert.equal(replay.status, 400);
+});
+
+test("OAuth on: Bearer session, starred account claims once across devices, logout kills session", async () => {
+  const db = createOauthMockD1();
+  const env = makeEnv(db, OAUTH_ENV);
+
+  const noAuth = await worker.fetch(makeReq("/api/claim", "POST", { clientToken: "anon-should-not-work", nickname: "x" }), env);
+  assert.equal(noAuth.status, 401);
+  assert.equal((await noAuth.json()).error, "github_login_required");
+
+  const meNo = await worker.fetch(makeReq("/api/auth/me"), env);
+  assert.equal(meNo.status, 401);
+
+  const { session } = await loginAndGetSession(env, { starred: true });
+  const auth = { Authorization: "Bearer " + session };
+  const me = await (await worker.fetch(makeReq("/api/auth/me", "GET", null, auth), env)).json();
+  assert.equal(me.authenticated, true);
+  assert.equal(me.login, "octo-tester");
+  assert.equal(me.starred, true);
+  assert.equal(me.alreadyClaimed, false);
+
+  const c1 = await (await worker.fetch(makeReq("/api/claim", "POST", { nickname: "第一台设备" }, auth), env)).json();
+  assert.equal(c1.alreadyClaimed, false);
+  assert.equal(db._claims.length, 1);
+  assert.equal(db._claims[0].github_user_id, "4242");
+
+  // Same GitHub account logs in again from another browser/device -> same claim
+  const { session: session2 } = await loginAndGetSession(env, { starred: true });
+  assert.notEqual(session2, session);
+  const c2res = await worker.fetch(makeReq("/api/claim", "POST", { nickname: "另一台设备", clientToken: "different-device-token" }, { Authorization: "Bearer " + session2 }), env);
+  const c2 = await c2res.json();
+  assert.equal(c2res.status, 200);
+  assert.equal(c2.alreadyClaimed, true);
+  assert.equal(c2.claim.serial, c1.claim.serial);
+  assert.equal(c2.claim.amountFen, c1.claim.amountFen);
+  assert.equal(db._claims.length, 1);
+
+  const meAfter = await (await worker.fetch(makeReq("/api/auth/me", "GET", null, auth), env)).json();
+  assert.equal(meAfter.alreadyClaimed, true);
+  assert.equal(meAfter.claim.serial, c1.claim.serial);
+
+  const out = await worker.fetch(makeReq("/api/auth/logout", "POST", null, auth), env);
+  assert.equal(out.status, 200);
+  const meOut = await worker.fetch(makeReq("/api/auth/me", "GET", null, auth), env);
+  assert.equal(meOut.status, 401);
+});
+
+test("OAuth on: non-starred account gets 403 star_required and no row is written", async () => {
+  const db = createOauthMockD1();
+  const env = makeEnv(db, OAUTH_ENV);
+  const { session } = await loginAndGetSession(env, { user: { id: 777, login: "not-starred" }, starred: false });
+  const auth = { Authorization: "Bearer " + session };
+  const me = await (await worker.fetch(makeReq("/api/auth/me", "GET", null, auth), env)).json();
+  assert.equal(me.starred, false);
+  const res = await worker.fetch(makeReq("/api/claim", "POST", { nickname: "没点星" }, auth), env);
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error, "star_required");
+  assert.equal(db._claims.length, 0);
+});

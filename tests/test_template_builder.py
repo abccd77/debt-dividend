@@ -57,9 +57,28 @@ class TemplateBuilderAndSiteTests(unittest.TestCase):
             if path.suffix == ".js":
                 self.assertNotIn(".innerHTML", text, f"innerHTML sink found in {path.name}")
 
-    def test_config_defaults_to_honest_static_mode(self) -> None:
+    def test_config_points_to_live_worker_endpoint(self) -> None:
         cfg = (ROOT / "site" / "config.js").read_text(encoding="utf-8")
-        self.assertIn('statsEndpoint: ""', cfg)
+        cfg_json = json.loads((ROOT / "site" / "config.json").read_text(encoding="utf-8"))
+        endpoint = cfg_json["statsEndpoint"]
+        # Live cumulative leaderboard backend (Cloudflare Worker + D1)
+        self.assertEqual(endpoint, "https://debt-dividend-stats.debt-dividend-api.workers.dev")
+        self.assertTrue(endpoint.startswith("https://"))
+        self.assertIn('statsEndpoint: "' + endpoint + '"', cfg)
+        self.assertFalse(cfg_json["enableLocalDebugStats"])
+
+    def test_static_fallback_kept_when_stats_endpoint_cleared(self) -> None:
+        client = (ROOT / "site" / "stats-client.js").read_text(encoding="utf-8")
+        app_js = (ROOT / "site" / "app.js").read_text(encoding="utf-8")
+        # Empty / non-http statsEndpoint must still mean honest static/local mode
+        self.assertIn('if (!raw || !/^https?:\\/\\//i.test(raw)) return "";', client)
+        self.assertIn('if (!raw || !/^https?:\\/\\//i.test(raw)) return "";', app_js)
+        self.assertIn("window.location.origin", app_js)
+        # Worker leaderboard shape ("rows") accepted alongside local server shape ("entries")
+        self.assertIn("Array.isArray(res.rows)", app_js)
+        # GitHub login UI is injected only when backend reports authEnabled: true
+        self.assertNotIn('id="gh-auth-row"', (ROOT / "site" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("stats.authEnabled !== true", app_js)
 
 
     def test_evergrande_four_row_ledger_reconciles_100_percent(self) -> None:

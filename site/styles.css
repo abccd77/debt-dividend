@@ -1069,3 +1069,24 @@ body {
   .benchmark-strip { grid-template-columns: 1fr; }
   .panel { padding: 16px; }
 }
+
+/* Optional GitHub login row: only injected when the backend reports authEnabled: true */
+.gh-auth-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+.gh-auth-btn {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--ink-body);
+  font: inherit;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.gh-auth-btn:hover { border-color: var(--gold); color: var(--gold); }

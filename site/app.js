@@ -66,6 +66,13 @@
     return claimRecord ? "claimed" : "sealed";
   }
 
+  // Optional Cloudflare Worker backend (site/config.js statsEndpoint). Empty -> same-origin local server.
+  function getStatsEndpoint() {
+    const raw = typeof CFG.statsEndpoint === "string" ? CFG.statsEndpoint.trim() : "";
+    if (!raw || !/^https?:\/\//i.test(raw)) return "";
+    return raw.replace(/\/+$/, "");
+  }
+
   function isOnlineHttp() {
     return Boolean(window.location && (window.location.protocol === "http:" || window.location.protocol === "https:"));
   }
@@ -90,10 +97,15 @@
 
   async function apiJson(path, opts) {
     if (!isOnlineHttp()) throw new Error("offline");
-    const res = await fetch(window.location.origin + path, {
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      ...(opts || {})
+    const remote = getStatsEndpoint();
+    const base = { ...(opts || {}) };
+    const headers = { "Content-Type": "application/json", ...(base.headers || {}) };
+    delete base.headers;
+    const res = await fetch((remote || window.location.origin) + path, {
+      credentials: remote ? "omit" : "same-origin",
+      cache: "no-store",
+      ...base,
+      headers
     });
     if (!res.ok) throw new Error("http_" + res.status);
     return res.json();
@@ -382,7 +394,14 @@
         const res = await apiJson("/api/leaderboard?limit=20", {
           headers: clientToken ? { "Content-Type": "application/json", "X-Client-Token": clientToken } : { "Content-Type": "application/json" }
         });
-        const rows = Array.isArray(res.entries) ? res.entries.slice() : [];
+        // Local server returns "entries"; the Cloudflare Worker returns "rows" (alias "leaderboard").
+        const rows = Array.isArray(res.entries)
+          ? res.entries.slice()
+          : Array.isArray(res.rows)
+            ? res.rows.slice()
+            : Array.isArray(res.leaderboard)
+              ? res.leaderboard.slice()
+              : [];
         // Sort strictly by abs(amountFen) descending (most negative = #1)
         rows.sort(function (a, b) {
           return Math.abs(Number(b.amountFen || 0)) - Math.abs(Number(a.amountFen || 0));
@@ -407,7 +426,7 @@
         }
 
         rows.forEach(function (r, idx) {
-          const isMe = Boolean(claimRecord && r.serial === claimRecord.serial);
+          const isMe = Boolean(r.isMe) || Boolean(claimRecord && r.serial === claimRecord.serial);
           appendLeaderboardRow(idx + 1, r.nickname, r.serial, r.amountFen, r.claimedAt, isMe);
         });
         return;
@@ -468,9 +487,173 @@
     }
   }
 
+
+  // ---------------------------------------------------------------------------
+  // Optional GitHub login + Star verification (only active when /api/stats says authEnabled: true).
+  // Session token arrives as URL fragment "#gh_session=..." and is kept in localStorage.
+  // ---------------------------------------------------------------------------
+  const GH_SESSION_KEY = "debt_dividend_gh_session_v1";
+  const ghAuth = { enabled: false, session: "", me: null };
+
+  function readGhSession() {
+    try { return localStorage.getItem(GH_SESSION_KEY) || ""; } catch (_) { return ""; }
+  }
+
+  function writeGhSession(token) {
+    try {
+      if (token) localStorage.setItem(GH_SESSION_KEY, token);
+      else localStorage.removeItem(GH_SESSION_KEY);
+    } catch (_) {}
+  }
+
+  function consumeGhFragment() {
+    let hash = "";
+    try { hash = window.location.hash || ""; } catch (_) { return ""; }
+    if (!hash || (hash.indexOf("gh_session=") === -1 && hash.indexOf("gh_error=") === -1)) return "";
+    const params = new URLSearchParams(hash.slice(1));
+    const token = params.get("gh_session") || "";
+    const err = params.get("gh_error") || "";
+    try {
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch (_) {}
+    if (token && /^[A-Za-z0-9_-]{32,128}$/.test(token)) {
+      writeGhSession(token);
+      return "";
+    }
+    return err || "";
+  }
+
+  function startGithubLogin() {
+    const base = getStatsEndpoint() || window.location.origin;
+    const returnTo = window.location.origin + window.location.pathname;
+    window.location.href = base + "/api/auth/github/start?return_to=" + encodeURIComponent(returnTo);
+  }
+
+  function ensureGhRow() {
+    let row = document.getElementById("gh-auth-row");
+    if (row) return row;
+    const form = document.querySelector(".claim-form");
+    if (!form) return null;
+    row = document.createElement("div");
+    row.id = "gh-auth-row";
+    row.className = "gh-auth-row";
+    const status = document.createElement("span");
+    status.id = "gh-auth-status";
+    status.className = "gh-auth-status";
+    const btn = document.createElement("button");
+    btn.id = "btn-gh-auth";
+    btn.className = "gh-auth-btn";
+    btn.type = "button";
+    btn.addEventListener("click", function () {
+      if (ghAuth.session) {
+        apiJson("/api/auth/logout", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + ghAuth.session }
+        }).catch(function () {});
+        writeGhSession("");
+        ghAuth.session = "";
+        ghAuth.me = null;
+        renderGhRow();
+      } else {
+        startGithubLogin();
+      }
+    });
+    row.appendChild(status);
+    row.appendChild(btn);
+    form.appendChild(row);
+    return row;
+  }
+
+  function renderGhRow() {
+    if (!ghAuth.enabled) {
+      const old = document.getElementById("gh-auth-row");
+      if (old) old.remove();
+      return;
+    }
+    const row = ensureGhRow();
+    if (!row) return;
+    const status = document.getElementById("gh-auth-status");
+    const btn = document.getElementById("btn-gh-auth");
+    if (!ghAuth.session || !ghAuth.me) {
+      status.textContent = "领取前先用 GitHub 登录确认 Star";
+      btn.textContent = "GitHub 登录";
+    } else if (ghAuth.me.alreadyClaimed) {
+      status.textContent = "@" + ghAuth.me.login + " 已领取过";
+      btn.textContent = "退出";
+    } else if (ghAuth.me.starred) {
+      status.textContent = "@" + ghAuth.me.login + " · Star 已确认";
+      btn.textContent = "退出";
+    } else {
+      status.textContent = "@" + ghAuth.me.login + " · 还没检测到 Star";
+      btn.textContent = "退出";
+    }
+    if (els.btnStarClaim && !claimRecord) {
+      els.btnStarClaim.textContent = ghAuth.session ? "★ 拆封领取" : "★ 用 GitHub 登录并拆封";
+    }
+  }
+
+  async function initGithubAuth() {
+    const fragError = consumeGhFragment();
+    if (!getStatsEndpoint() && !isOnlineHttp()) return;
+    let stats = null;
+    try {
+      stats = await apiJson("/api/stats", { method: "GET" });
+    } catch (_) {
+      return;
+    }
+    if (!stats || stats.authEnabled !== true) return;
+    ghAuth.enabled = true;
+    ghAuth.session = readGhSession();
+    if (ghAuth.session) {
+      try {
+        const me = await apiJson("/api/auth/me", {
+          method: "GET",
+          headers: { Authorization: "Bearer " + ghAuth.session }
+        });
+        if (me && me.authenticated) {
+          ghAuth.me = me;
+          serverOnline = true;
+          if (me.claim) {
+            claimRecord = me.claim;
+            if (S) S.saveClaim(claimRecord);
+          }
+        }
+      } catch (_) {
+        writeGhSession("");
+        ghAuth.session = "";
+        ghAuth.me = null;
+      }
+    }
+    renderGhRow();
+    if (fragError) {
+      showToast(fragError === "access_denied" ? "已取消 GitHub 登录" : "GitHub 登录没完成，请再试一次");
+    }
+  }
+
+  async function resolveGithubClaimData(nickname) {
+    try {
+      const res = await apiJson("/api/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + ghAuth.session },
+        body: JSON.stringify({ nickname, mode: denomMode, perkId: "skyline-view", claimVia: "star" })
+      });
+      if (res && res.claim) {
+        if (S) S.saveClaim(res.claim);
+        return res.claim;
+      }
+    } catch (_) {}
+    // Never fabricate a local serial in verified mode; fall back to the account's existing claim if any.
+    if (ghAuth.me && ghAuth.me.claim) return ghAuth.me.claim;
+    showToast("领取没成功，请刷新后再试");
+    return null;
+  }
+
   let claimingInFlight = false;
 
   async function resolveClaimData(nickname) {
+    if (serverOnline && ghAuth.enabled) {
+      return resolveGithubClaimData(nickname);
+    }
     if (serverOnline) {
       apiJson("/api/event", {
         method: "POST",
@@ -509,6 +692,17 @@
 
   async function handleClaim() {
     if (claimingInFlight || isAnimating || claimRecord) return;
+    if (ghAuth.enabled && !ghAuth.session) {
+      startGithubLogin();
+      return;
+    }
+    if (ghAuth.enabled && ghAuth.me && ghAuth.me.starred === false && !ghAuth.me.alreadyClaimed) {
+      if (CFG.repoUrl) {
+        try { window.open(CFG.repoUrl, "_blank", "noopener,noreferrer"); } catch (_) {}
+      }
+      showToast("还没检测到这个 GitHub 账号的 Star，点完再回来领取");
+      return;
+    }
     claimingInFlight = true;
     isAnimating = true;
     if (els.btnStarClaim) els.btnStarClaim.disabled = true;
@@ -550,6 +744,15 @@
     }
 
     claimRecord = await claimPromise;
+    if (!claimRecord) {
+      els.envelopeMat.classList.remove("anim-ribbon", "anim-burst");
+      els.stageSealed.classList.remove("anim-fadeout");
+      if (els.btnStarClaim) els.btnStarClaim.disabled = false;
+      isAnimating = false;
+      claimingInFlight = false;
+      renderAll();
+      return;
+    }
     if (S) S.saveClaim(claimRecord);
 
     // Clean Stage 1 animation classes
@@ -605,6 +808,10 @@
     }
 
     if (isOnlineHttp()) {
+      await initGithubAuth();
+    }
+
+    if (isOnlineHttp() && !(ghAuth.enabled && ghAuth.session)) {
       try {
         const clientToken = S && typeof S.getOrCreateAnonId === "function" ? S.getOrCreateAnonId() : "";
         const res = await apiJson("/api/me", {

@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+*.pyc
+out/
+.wrangler/
+.dev.vars
+worker/wrangler.toml
+.privacy-denylist.local
+server/data/
+
+# Local-only raw references (never commit)
+assets/references/boss-xu-source.png
+assets/references/0*.jpg
+assets/references/0*.png

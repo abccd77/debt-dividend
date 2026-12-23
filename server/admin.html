@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>恒大负债凭证 · 本地统计后台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231E3A2F'/%3E%3Cpath d='M16 5l2.5 8.5L27 16l-8.5 2.5L16 27l-2.5-8.5L5 16l8.5-2.5z' fill='%23C6B083'/%3E%3C/svg%3E" />
+  <style>
+    @font-face {
+      font-family: "Instrument Serif";
+      src: url("/assets/InstrumentSerif-Regular.ttf") format("truetype");
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root {
+      --bg: #0B0D11;
+      --surface: #12151C;
+      --surface-soft: #181C26;
+      --border: rgba(242, 240, 234, 0.10);
+      --border-strong: rgba(242, 240, 234, 0.20);
+      --ink: #F2F0EA;
+      --muted: #8A8F9A;
+      --gold: #C6B083;
+      --red: #EE5B4D;
+      --green: #52B788;
+      --serif: "Instrument Serif", Georgia, serif;
+      --sans: "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100%;
+      background: var(--bg); color: var(--ink); font-family: var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 56px; }
+    .head {
+      display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+      gap: 16px; margin-bottom: 28px;
+    }
+    h1 {
+      margin: 0; font-family: var(--sans); font-size: 28px; font-weight: 700;
+      letter-spacing: -0.01em; color: var(--ink);
+    }
+    .sub {
+      margin: 8px 0 0; display: inline-flex; align-items: center; gap: 8px;
+      padding: 4px 12px; border-radius: 999px; background: var(--surface);
+      border: 1px solid var(--border); font-size: 12px; color: var(--muted);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn {
+      height: 34px; padding: 0 14px; border-radius: 999px;
+      border: 1px solid var(--border-strong); background: var(--surface);
+      color: var(--ink); font-family: var(--sans); font-size: 12.5px; font-weight: 500;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center;
+    }
+    .btn:hover { border-color: var(--gold); }
+    .btn-danger { color: var(--red); border-color: rgba(238, 91, 77, 0.35); }
+    .grid {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px; margin-bottom: 22px;
+    }
+    .card {
+      padding: 18px 20px; border-radius: 12px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .label { font-size: 12px; color: var(--muted); }
+    .val {
+      margin-top: 8px; font-family: var(--serif); font-size: 38px; line-height: 1.05;
+      color: var(--gold); font-variant-numeric: tabular-nums;
+    }
+    .val.status-ok { font-family: var(--sans); font-size: 20px; font-weight: 700; color: var(--green); margin-top: 14px; }
+    .panel {
+      padding: 20px 22px; border-radius: 12px;
+      background: var(--surface); border: 1px solid var(--border);
+    }
+    .panel h2 { margin: 0 0 14px; font-size: 15px; font-weight: 700; color: var(--ink); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td {
+      padding: 11px 10px; border-bottom: 1px solid var(--border);
+      text-align: left; white-space: nowrap;
+    }
+    th { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.mono { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    td.amt { color: var(--red); font-weight: 700; font-variant-numeric: tabular-nums; }
+    .pill {
+      display: inline-block; padding: 2px 9px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 600;
+      background: var(--surface-soft); border: 1px solid var(--border-strong); color: var(--ink);
+    }
+    .pill.star { color: var(--gold); border-color: rgba(198, 176, 131, 0.4); }
+    .empty { color: var(--muted); text-align: center; padding: 24px 0; }
+    @media (max-width: 780px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>负债凭证 · 本地统计后台</h1>
+        <div class="sub"><span class="dot"></span>仅限 127.0.0.1 本地访问 · 零明文 IP · 零个人隐私 · 时间均为北京时间 UTC+8</div>
+      </div>
+      <div class="actions">
+        <a class="btn" href="/">返回前台</a>
+        <button class="btn" id="btn-refresh" type="button">刷新数据</button>
+        <button class="btn btn-danger" id="btn-reset" type="button">清空本地测试数据</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card"><div class="label">总访问数</div><div class="val" id="k-pv">0</div></div>
+      <div class="card"><div class="label">点 Star 拆封数</div><div class="val" id="k-star">0</div></div>
+      <div class="card"><div class="label">跳过 Star 拆封数</div><div class="val" id="k-skip">0</div></div>
+      <div class="card"><div class="label">总领取份数</div><div class="val" id="k-claims">0</div></div>
+      <div class="card"><div class="label">拆封转化率</div><div class="val" id="k-ctr">0.0%</div></div>
+      <div class="card"><div class="label">点 Star 占比</div><div class="val" id="k-srate">0.0%</div></div>
+      <div class="card"><div class="label">分享图保存次数</div><div class="val" id="k-share">0</div></div>
+      <div class="card"><div class="label">数据库状态</div><div class="val status-ok" id="k-state">本地 SQLite 运行中</div></div>
+    </div>
+
+    <div class="panel">
+      <h2>最近领取流水（真实 SQLite 记录）</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th>编号</th>
+              <th>代号</th>
+              <th class="num">账面估值</th>
+              <th>档位</th>
+              <th>入口方式</th>
+              <th class="num">领取时间 (UTC+8)</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function fmtRmbFen(fen) {
+      return "−¥" + (Number(fen || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function fmtBeijing(iso) {
+      if (!iso) return "—";
+      try {
+        const dt = new Date(iso);
+        const parts = new Intl.DateTimeFormat("zh-CN", {
+          timeZone: "Asia/Shanghai",
+          year: "numeric", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+        }).formatToParts(dt);
+        const m = {};
+        parts.forEach(p => { m[p.type] = p.value; });
+        return m.year + "-" + m.month + "-" + m.day + " " + m.hour + ":" + m.minute + ":" + m.second + " UTC+8";
+      } catch (_) {
+        return String(iso).slice(0, 19) + " UTC+8";
+      }
+    }
+    function clearNode(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+
+    async function load() {
+      const res = await fetch("/admin/api/overview");
+      const data = await res.json();
+      const s = data.stats || {};
+      document.getElementById("k-pv").textContent = String(s.pageViews || 0);
+      document.getElementById("k-star").textContent = String(s.starClicks || 0);
+      document.getElementById("k-skip").textContent = String(s.skipClicks || 0);
+      document.getElementById("k-claims").textContent = String(s.totalClaims || 0);
+      document.getElementById("k-ctr").textContent = (Number(s.claimCtr || 0) * 100).toFixed(1) + "%";
+      document.getElementById("k-srate").textContent = (Number(s.starRate || 0) * 100).toFixed(1) + "%";
+      document.getElementById("k-share").textContent = String(s.shareDownloads || 0);
+
+      const tbody = document.getElementById("rows");
+      clearNode(tbody);
+      const list = Array.isArray(data.recentClaims) ? data.recentClaims : [];
+      if (!list.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "empty";
+        td.textContent = "暂无本地领取记录";
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      list.forEach(r => {
+        const tr = document.createElement("tr");
+        const c1 = document.createElement("td"); c1.className = "mono"; c1.textContent = r.serial || "";
+        const c2 = document.createElement("td"); c2.textContent = r.nickname || "圣诞幸运儿";
+        const c3 = document.createElement("td"); c3.className = "num amt"; c3.textContent = fmtRmbFen(r.amountFen);
+        const c4 = document.createElement("td"); c4.textContent = r.tierZh || "—";
+        const c5 = document.createElement("td");
+        const pill = document.createElement("span");
+        const isStar = r.claimVia === "star";
+        pill.className = "pill" + (isStar ? " star" : "");
+        pill.textContent = isStar ? "★ 点 Star" : "跳过 Star";
+        c5.appendChild(pill);
+        const c6 = document.createElement("td"); c6.className = "num mono"; c6.textContent = fmtBeijing(r.claimedAt);
+        tr.append(c1, c2, c3, c4, c5, c6);
+        tbody.appendChild(tr);
+      });
+    }
+
+    document.getElementById("btn-refresh").addEventListener("click", load);
+    document.getElementById("btn-reset").addEventListener("click", async () => {
+      if (!confirm("确定清空本地测试数据？")) return;
+      await fetch("/admin/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true })
+      });
+      load();
+    });
+    load();
+  </script>
+</body>
+</html>

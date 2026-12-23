@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026 年末特别赠礼 · 每人一份，2026 圣诞特别配股</title>
+  <meta name="description" content="2026 年末特别赠礼 — 一份留给你的圣诞特别配股礼封。" />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231E3A2F'/%3E%3Cpath d='M16 5l2.5 8.5L27 16l-8.5 2.5L16 27l-2.5-8.5L5 16l8.5-2.5z' fill='%23C6B083'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <canvas id="snow-canvas" class="snow-canvas" aria-hidden="true"></canvas>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-wrap">
+        <span id="brand-text" class="brand-text">2026 年末特别赠礼</span>
+        <span id="status-pill" class="status-pill">本地</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-carol" class="nav-btn nav-audio-btn" type="button" aria-pressed="false">
+          <span class="eq-dot" aria-hidden="true"></span>
+          <span id="carol-label">♪ 圣诞歌</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="main-shell">
+    <!-- ==================== STAGE 1: ZERO-SPOILER BLACK-GOLD HOLIDAY ENVELOPE ==================== -->
+    <section id="stage-sealed" class="stage-sealed" aria-label="年末特别赠礼">
+      <div class="envelope-stage">
+        <div id="envelope-mat" class="envelope-mat" aria-hidden="true">
+          <!-- Minimalist botanical pine sprig anchored at outer mat corner (zero overlap on GRANT) -->
+          <svg class="botanical-sprig" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M60 4 C49 14 38 24 24 37" stroke="#2D5A47" stroke-width="1.4" stroke-linecap="round"/>
+            <path d="M54 10 L41 7 M54 10 L57 22 M46 18 L34 14 M46 18 L49 30 M38 25 L26 22 M38 25 L40 37" stroke="#2D5A47" stroke-width="1.1" stroke-linecap="round" opacity="0.9"/>
+            <circle cx="49" cy="14" r="2.1" fill="#A6343F"/>
+            <circle cx="41" cy="22" r="1.9" fill="#C6B083"/>
+            <circle cx="34" cy="29" r="2.0" fill="#A6343F"/>
+          </svg>
+          <div class="envelope-inner">
+            <div class="envelope-grain"></div>
+            <div class="envelope-meta-top">
+              <span>2026</span>
+              <span>GRANT</span>
+            </div>
+            <div class="ribbon-v ribbon-v-top"></div>
+            <div class="ribbon-v ribbon-v-bot"></div>
+            <div class="ribbon-h ribbon-h-left"></div>
+            <div class="ribbon-h ribbon-h-right"></div>
+            <div class="seal-ring"></div>
+            <div class="foil-seal">
+              <svg viewBox="0 0 44 44" width="38" height="38" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="22" cy="22" r="19" stroke="#C6B083" stroke-width="1.15" opacity="0.9"/>
+                <circle cx="22" cy="22" r="14.5" stroke="#C6B083" stroke-width="0.7" opacity="0.55"/>
+                <path d="M22 9 L24.6 19.4 L35 22 L24.6 24.6 L22 35 L19.4 24.6 L9 22 L19.4 19.4 Z" fill="#C6B083"/>
+              </svg>
+            </div>
+            <div class="envelope-meta-bottom-wrap">
+              <span class="envelope-meta-bottom">SEASONAL EDITION</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="eyebrow">2026 年末特别赠礼</p>
+      <h1 class="sealed-headline">每人一份，2026 圣诞特别配股</h1>
+      <p class="sealed-subtitle">一份留给你的年末特别「股份」礼封，拆封即可确认。</p>
+
+      <div class="claim-form">
+        <div class="alias-row">
+          <input id="nickname-input" class="alias-input" type="text" maxlength="20" placeholder="圣诞幸运儿" autocomplete="off" />
+          <button id="btn-random-nick" class="dice-btn" type="button" title="随机代号" aria-label="随机代号">🎲</button>
+        </div>
+        <button id="btn-star-claim" class="btn-primary" type="button">★ 点 Star 并拆封领取</button>
+      </div>
+    </section>
+
+    <!-- ==================== STAGE 2: STRICT 100svh 2-COLUMN VIVID HERO ==================== -->
+    <section id="stage-claimed" class="stage-claimed" hidden aria-label="恒大负债凭证">
+      <div class="hero-fold">
+        <div class="hero-grid">
+          <div class="plate-col">
+            <div id="plate-mat" class="plate-mat">
+              <div class="plate-bar plate-bar-top">
+                <span class="plate-corner">03333.HK</span>
+                <span class="plate-center">EVERGRANDE</span>
+                <span class="plate-corner">1 SHARE</span>
+              </div>
+              <div class="plate-photo-box">
+                <img id="hero-plate-img" class="plate-img" src="./assets/hero-plate.jpg" alt="2026 圣诞特别配股凭证画片" />
+              </div>
+              <div class="plate-bar plate-bar-bottom">
+                <span>CERTIFICATE</span><span>OF</span><span>LIABILITY</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="info-col">
+            <h1 id="cert-ticker" class="cert-ticker">3333.HK</h1>
+            <p id="cert-amount" class="cert-amount">−¥0.00</p>
+
+            <div class="tier-honor-row">
+              <span id="cert-tier-pill" class="tier-pill tone-pine">体面均摊员</span>
+            </div>
+
+            <div class="share-tier-row">
+              <span class="cert-share-unit">1 份恒大负债</span>
+              <span id="cert-rank-chip" class="rank-chip" hidden>当前第 1 名 · 共 1 人</span>
+            </div>
+
+            <p id="cert-serial" class="cert-serial">圣诞幸运儿 · EG-2026-00001-00</p>
+            <p class="cert-punchline">圣诞快乐，今年也分你一份时代红利。</p>
+
+            <div class="export-row">
+              <button id="btn-save-45" class="pill-btn pill-primary" type="button">保存 4:5</button>
+              <button id="btn-save-169" class="pill-btn" type="button">保存 16:9</button>
+            </div>
+
+            <!-- Locked Stage 2 BGM bar (BV1sTgo6cE9t @ t=12s) -->
+            <div id="bgm-locked-bar" class="bgm-locked-bar">
+              <div class="bgm-bar-head">
+                <span class="bgm-title-wrap">
+                  <span id="bgm-eq-dot" class="eq-dot" aria-hidden="true"></span>
+                  <span id="bgm-status-text" class="bgm-status-text">♪ 正在播放：《朋友的酒》DJ 0.8X</span>
+                </span>
+                <div class="bgm-bar-controls">
+                  <button id="btn-bgm-mute" class="bgm-mini-btn" type="button" aria-pressed="false">静音</button>
+                  <a id="bili-direct-link" class="bili-direct-link" href="https://www.bilibili.com/video/BV1sTgo6cE9t/?t=12" target="_blank" rel="noopener noreferrer">B 站原视频 ↗</a>
+                </div>
+              </div>
+              <div id="bili-mount" class="bili-mount" hidden></div>
+              <p class="bgm-hint">若浏览器默认静音，点播放器左下角即可恢复音量</p>
+            </div>
+          </div>
+        </div>
+
+        <a id="scroll-hint" class="scroll-hint" href="#leaderboard-section">↓ 下滑查看负债榜与公开财报</a>
+      </div>
+
+      <!-- ==================== BELOW THE FOLD: LEADERBOARD FIRST, THEN PUBLIC FILINGS ==================== -->
+      <section id="leaderboard-section" class="below-fold-section">
+        <div class="panel panel-leaderboard">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">负债榜 · 比谁领到得多</h2>
+              <p id="lb-rule-sub" class="panel-sub">随机发放一份负债，负得越多排名越高</p>
+            </div>
+            <div class="lb-head-right">
+              <span id="lb-my-rank" class="lb-my-rank"></span>
+              <a class="gh-star-link lb-star-link" href="https://github.com/abccd77/debt-dividend" target="_blank" rel="noopener noreferrer">去 GitHub 点个 Star ↗</a>
+              <button id="btn-reset" class="reset-btn" type="button" hidden>重置</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>代号</th>
+                  <th>编号</th>
+                  <th class="num">账面估值</th>
+                  <th class="num">时间 (UTC+8)</th>
+                </tr>
+              </thead>
+              <tbody id="lb-tbody"></tbody>
+            </table>
+          </div>
+          <p id="lb-note" class="panel-footnote"></p>
+        </div>
+
+        <div id="filings-section" class="benchmark-strip">
+          <div class="bench-card">
+            <div class="bench-label">SpaceX · Trump Accounts</div>
+            <div class="bench-val positive">2 股 · $308.00</div>
+            <div class="bench-sub">2026-12-21 存入超 900 万个美国儿童账户</div>
+          </div>
+          <div class="bench-card">
+            <div class="bench-label">中国恒大 · 2023 中报</div>
+            <div class="bench-val negative" id="bench-right-val">−¥11,224.85</div>
+            <div class="bench-sub">总负债 RMB 2,388.2B · 按当前口径均摊</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">历史负债走势（2018 – 2023H1）</h2>
+              <p class="panel-sub">公开总负债 RMB 2,388.2B（港交所 2023 中报）</p>
+            </div>
+            <div id="denom-switcher" class="denom-pills" role="tablist" aria-label="人口口径">
+              <button class="denom-pill active" data-mode="0-14" type="button">0–14岁</button>
+              <button class="denom-pill" data-mode="0-15" type="button">0–15岁</button>
+              <button class="denom-pill" data-mode="all" type="button">全国人口</button>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="history-chart" class="history-chart" width="840" height="250" aria-label="中国恒大历史负债走势图"></canvas>
+          </div>
+          <p id="denom-note" class="panel-footnote"></p>
+        </div>
+
+        <div class="panel">
+          <h2 class="panel-title">港交所 2023 中报负债明细</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>负债项目</th>
+                  <th class="num">总额（亿）</th>
+                  <th class="num">占比</th>
+                  <th class="num">人均</th>
+                </tr>
+              </thead>
+              <tbody id="ledger-tbody"></tbody>
+              <tfoot id="ledger-tfoot"></tfoot>
+            </table>
+          </div>
+          <p class="panel-footnote">数据来源：中国恒大集团 2023 年中期报告（港交所公告 2023092601483）及历年年报；人口口径取自国家统计局 2025 年统计公报。</p>
+        </div>
+
+        <footer class="outer-footer claimed-footer">
+          <span>纯属开源前端演示，非真实金融发行或债权凭证</span>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <a class="gh-star-link footer-star-link" href="https://github.com/abccd77/debt-dividend" target="_blank" rel="noopener noreferrer">去 GitHub 点个 Star ↗</a>
+        </footer>
+      </section>
+    </section>
+  </main>
+
+  <footer id="sealed-footer" class="outer-footer">
+    <span>纯属开源前端演示，非真实证券或金融发行</span>
+    <span class="footer-sep" aria-hidden="true">·</span>
+    <a class="gh-star-link footer-star-link" href="https://github.com/abccd77/debt-dividend" target="_blank" rel="noopener noreferrer">去 GitHub 点个 Star ↗</a>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./config.js"></script>
+  <script src="./data.js"></script>
+  <script src="./storage.js"></script>
+  <script src="./stats-client.js"></script>
+  <script src="./audio.js"></script>
+  <script src="./ambient-fx.js"></script>
+  <script src="./card-renderer.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

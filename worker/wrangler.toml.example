@@ -1,0 +1,20 @@
+# Copy to wrangler.toml (do NOT commit your real database_id or secrets).
+name = "debt-dividend-stats"
+main = "index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Comma-separated CORS allowlist (include your GitHub Pages origin)
+ALLOWED_ORIGINS = "https://abccd77.github.io"
+RATE_LIMIT_PER_DAY = "120"
+
+# Recommended primary backend: Cloudflare D1 (atomic counters & unique sequential serials)
+[[d1_databases]]
+binding = "DB"
+database_name = "debt-dividend-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Optional fallback: Cloudflare KV (eventual consistency; omit D1 above to use KV)
+# [[kv_namespaces]]
+# binding = "KV"
+# id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
